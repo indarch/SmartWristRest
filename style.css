@@ -290,3 +290,7 @@ dialog.modal.center-modal { align-items: center; text-align: center; width: min(
 @keyframes rot { 0%, 100% { transform: rotate(-22deg); } 50% { transform: rotate(22deg); } }
 @keyframes shk { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
 @keyframes shk2 { from { transform: rotate(8deg); } to { transform: rotate(-8deg); } }
+
+.adc{
+  display: none !important;
+}
