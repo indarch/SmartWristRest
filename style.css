@@ -291,6 +291,5 @@ dialog.modal.center-modal { align-items: center; text-align: center; width: min(
 @keyframes shk { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
 @keyframes shk2 { from { transform: rotate(8deg); } to { transform: rotate(-8deg); } }
 
-.adc{
-  display: none !important;
-}
+.connect-row { flex-direction: column; align-items: center; gap: 10px; }
+.connect-msg { max-width: 420px; text-align: center; font-size: 13px; line-height: 1.45; color: var(--yellow); }

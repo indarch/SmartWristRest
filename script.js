@@ -1,39 +1,48 @@
-/* Smart Wrist-Rest dashboard  (stage 1)
+/* Smart Wrist-Rest dashboard
  *
- * Flow in this stage:
- *  1. Not Connected  -> press "Connect to Smart Wrist" -> Connected
- *  2. Press Start (Work Mode) -> timer runs, hand status starts at green (Safe)
- *  3. Yellow (Getting tired) -> small notification in the bottom-right corner
- *  4. Red (Tired)            -> "It's Time for Break" pop-up
+ * Flow
+ *  1. Not Connected -> "Connect to Smart Wrist" opens the COM port (Web Serial) -> Connected
+ *  2. Start (Work Mode): sends START, the ESP32 starts counting the fatigue score from 0
+ *  3. zone WARNING          -> yellow notification (bottom-right)
+ *  4. zone EXCESSIVE_STRAIN -> "It's Time for Break" pop-up (the ESP32 also gives its haptic nudge)
+ *  5. Wrist Massage / Finger Exercise (1 min) -> Done -> "Your wrists got a good rest" -> score back to 0
+ *  6. Stop -> total time pop-up -> Back to Dashboard -> first screen (port closed)
  *
- * Pop-ups while the user is in another app: the page also sends a system notification
- * (Notification API). A browser tab cannot draw a window on top of other apps by itself.
+ * Serial link (must match the firmware): 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control.
+ * ESP32 -> web, one JSON line every 100 ms:
+ *   {"left_pressure":..,"right_pressure":..,"zone":"IDLE|NORMAL|WARNING|EXCESSIVE_STRAIN|MASSAGE",
+ *    "fatigue_score":0-100,"fatigue_left":..,"fatigue_right":..,"massage_status":"ACTIVE|OFF"}
+ * web -> ESP32, one text line per command: see CONFIG.commands.
  *
- * Real data: set CONFIG.wsUrl (WebSocket) or call SmartWristRest.onData({...}).
- * Expected JSON: { left_pressure, right_pressure, fatigue_score, massage_status: "ON" | "OFF" }
+ * Web Serial only works in Chrome / Edge. Add ?demo to the address to use the built-in simulator
+ * (also used automatically in browsers without Web Serial). ?fast = timers 10x faster (testing only).
  *
- * Red pop-up: X -> "we'll notify you again in 10 minutes"; Wrist Massage -> 1 minute pulsing rings;
- * Finger Exercise -> 1 minute, 4 automatic steps of 15 s with a soft chime on every step change.
- * Pause stops the countdown; Done unlocks when the timer reaches zero (CONFIG.doneOnlyWhenFinished).
- * The work timer pauses during a rest and resumes afterwards.
+ * Pop-ups while the user is in another app: the page also sends a system notification (Notification API).
  */
 (() => {
   'use strict';
 
-  const FAST = new URLSearchParams(location.search).has('fast'); // ?fast = timers 10x faster (testing only)
+  const params = new URLSearchParams(location.search);
+  const FAST = params.has('fast');
   const K = FAST ? 0.1 : 1;
+  const HAS_SERIAL = 'serial' in navigator;
+  const DEMO = params.has('demo') || !HAS_SERIAL;   // simulator instead of real hardware
   const CONFIG = {
-    wsUrl: null,                    // e.g. 'ws://192.168.4.1:81'  (null = built-in simulator)
+    serial: { baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' },
+    connectTimeoutMs: 6000,         // give up when the port opens but no JSON arrives (ESP32 restarts on connect)
+    commands: {                     // text lines sent to the ESP32 (the firmware appends nothing, we add "\n")
+      start: 'START', stop: 'STOP', reset: 'RESET_FATIGUE',
+      massageStart: 'START_MASSAGE', massageStop: 'STOP_MASSAGE',
+      massagePause: 'PAUSE_MASSAGE', massageResume: 'RESUME_MASSAGE',
+    },
+    hand: { yellow: 75, red: 99.5 },      // per-hand colour from fatigue_left / fatigue_right (firmware: warning 75, excessive 100)
+    score: { yellow: 75, red: 100 },      // only used by the simulator / when "zone" is missing
     remindMs: 10 * 60 * 1000 * K,   // break pop-up comes back this long after pressing X (while still red)
     toastMs: 8000,                  // how long the yellow notification stays
-    score: { yellow: 40, red: 75 }, // fatigue_score thresholds (examples, confirm with the team)
-    adc: { yellow: 500, red: 1500 },// per-hand pressure thresholds (brief: normal 200-1500, excessive >1500)
     autoRate: 1.8,                  // simulator: score points per second while working
     massageSeconds: Math.round(60 * K),
     exerciseSeconds: Math.round(60 * K), // split into 4 equal steps (15 s each)
     doneOnlyWhenFinished: true,     // false = Done can be pressed at any time
-    massageDrop: 30,                // simulator: score drop after a massage
-    exerciseDrop: 30,               // simulator: score drop after an exercise
     steps: [
       { art: 'fist',   text: 'Open and close your fist slowly' },
       { art: 'pray',   text: 'Press your palms together' },
@@ -46,17 +55,19 @@
   const pad = (n) => String(n).padStart(2, '0');
   const hms = (s) => `${pad(Math.floor(s / 3600))} : ${pad(Math.floor((s % 3600) / 60))} : ${pad(s % 60)}`;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const LABEL = { green: 'Safe', yellow: 'Getting tired', red: 'Tired' };
   const levelFromScore = (s) => (s >= CONFIG.score.red ? 'red' : s >= CONFIG.score.yellow ? 'yellow' : 'green');
-  const levelFromAdc = (v) => (v >= CONFIG.adc.red ? 'red' : v >= CONFIG.adc.yellow ? 'yellow' : 'green');
+  const levelFromZone = (z) => (z === 'EXCESSIVE_STRAIN' ? 'red' : z === 'WARNING' ? 'yellow' : 'green');
+  const handLevel = (f) => (f >= CONFIG.hand.red ? 'red' : f >= CONFIG.hand.yellow ? 'yellow' : 'green');
+  const levelNow = () => (S.live && S.zone ? levelFromZone(S.zone) : levelFromScore(S.score)); // firmware zone wins
 
   const S = {
     connected: false, connecting: false, live: false,
     working: false, workSeconds: 0,
-    score: 0, left: 0, right: 0,
+    score: 0, fl: 0, fr: 0, zone: '',
     autoRun: true, yellowShown: false, redShown: false, remindAt: null,
+    holdUntil: 0,   // ignore packets for a moment after a command (they still carry the old score)
     rest: null,   // { type, paused, remaining, total, step }
-    socket: null,
+    port: null, reader: null, writer: null, readClosed: null, firstTimer: null,
   };
 
   const el = {
@@ -64,7 +75,7 @@
     gauge: $('gauge'), gaugeFill: $('gaugeFill'), scoreNum: $('scoreNum'),
     workChip: $('workChip'), workTimer: $('workTimer'), startStop: $('startStopBtn'),
     massageBtn: $('massageBtn'), exerciseBtn: $('exerciseBtn'),
-    toast: $('toast'), brk: $('dlgBreak'), notRest: $('dlgNotRest'), massage: $('dlgMassage'), exercise: $('dlgExercise'), restDone: $('dlgRestDone'), workDone: $('dlgWorkDone'), live: $('live'),
+    connectMsg: $('connectMsg'), toast: $('toast'), brk: $('dlgBreak'), notRest: $('dlgNotRest'), massage: $('dlgMassage'), exercise: $('dlgExercise'), restDone: $('dlgRestDone'), workDone: $('dlgWorkDone'), live: $('live'),
   };
 
   function setChip(chip, tone, text) {
@@ -75,18 +86,15 @@
   /* ---------- Rendering ---------- */
   function render() {
     const showData = S.connected && (S.working || el.workDone.open);   // heatmap readings and the gauge appear after Start
-    const level = levelFromScore(S.score);
+    const level = levelNow();
 
     setChip(el.connChip, S.connected ? 'green' : 'red', S.connected ? 'Connected' : S.connecting ? 'Connecting…' : 'Not Connected');
     el.connectRow.hidden = S.connected;
     el.connectBtn.disabled = S.connecting;
     el.connectBtn.textContent = S.connecting ? 'Connecting…' : 'Connect to Smart Wrist';
 
-    for (const [side, val] of [['L', S.left], ['R', S.right]]) {
-      const hl = showData ? levelFromAdc(val) : (S.connected ? 'ready' : 'idle');
-      $('panel' + side).dataset.level = hl;
-      $('read' + side).hidden = !showData;
-      if (showData) { setChip($('chip' + side), hl, LABEL[hl]); $('adc' + side).textContent = Math.round(val); }
+    for (const [side, val] of [['L', S.fl], ['R', S.fr]]) {
+      $('panel' + side).dataset.level = showData ? handLevel(val) : (S.connected ? 'ready' : 'idle');
     }
 
     el.gauge.dataset.level = showData ? level : 'idle';
@@ -149,7 +157,7 @@
   /* ---------- Level events ---------- */
   function checkEvents() {
     if (!S.connected || !S.working || S.rest) return;
-    const level = levelFromScore(S.score);
+    const level = levelNow();
     if (level === 'green') { S.yellowShown = false; S.redShown = false; S.remindAt = null; hideToast(); }
     if (level !== 'red') { S.redShown = false; S.remindAt = null; closeBreak(); if (el.notRest.open) el.notRest.close(); }
 
@@ -219,10 +227,10 @@
     S.rest = { type, paused: false, remaining: total, total, step: 0 };
     if (type === 'massage') {
       $('massagePause').textContent = 'Pause'; $('rings').classList.remove('paused');
-      el.massage.showModal(); sendCommand('massage_start');
+      el.massage.showModal(); sendCommand('massageStart');
     } else {
       $('exPause').textContent = 'Pause'; $('exArt').classList.remove('paused');
-      showStep(false); el.exercise.showModal(); sendCommand('exercise_start');
+      showStep(false); el.exercise.showModal(); // exercise is web-only, the ESP32 is not involved
     }
     paintRest(); render();
   }
@@ -231,21 +239,21 @@
     const r = S.rest; if (!r) return;
     r.paused = !r.paused;
     const label = r.paused ? 'Resume' : 'Pause';
-    if (r.type === 'massage') { $('massagePause').textContent = label; $('rings').classList.toggle('paused', r.paused); sendCommand(r.paused ? 'massage_pause' : 'massage_resume'); }
+    if (r.type === 'massage') { $('massagePause').textContent = label; $('rings').classList.toggle('paused', r.paused); sendCommand(r.paused ? 'massagePause' : 'massageResume'); }
     else { $('exPause').textContent = label; $('exArt').classList.toggle('paused', r.paused); }
+  }
+
+  function resetScoreLocally() {
+    S.score = 0; S.fl = 0; S.fr = 0; S.zone = '';
+    S.holdUntil = Date.now() + 800;   // packets already on the wire still carry the old score
   }
 
   function finishRest() {
     const r = S.rest; if (!r) return;
-    sendCommand(r.type === 'massage' ? 'massage_stop' : 'exercise_stop');
+    sendCommand(r.type === 'massage' ? 'massageStop' : 'reset');   // both bring the score back to 0
     S.rest = null;
-    if (!S.live) {
-      S.score = Math.max(0, S.score - (r.type === 'massage' ? CONFIG.massageDrop : CONFIG.exerciseDrop));
-      S.autoRun = true; refreshPressure();      // the simulator starts climbing again
-    }
-    const lv = levelFromScore(S.score);          // no repeat pop-ups right after a rest
-    S.yellowShown = lv !== 'green'; S.redShown = lv === 'red';
-    S.remindAt = lv === 'red' ? Date.now() + CONFIG.remindMs : null;
+    resetScoreLocally(); S.autoRun = true;   // the simulator starts climbing again
+    S.yellowShown = false; S.redShown = false; S.remindAt = null;
     closeAll(); el.restDone.showModal(); render();
     window.dispatchEvent(new CustomEvent('smartwrist:rest-done', { detail: { type: r.type } }));
   }
@@ -253,6 +261,7 @@
 
   function finishWork() {
     S.working = false; S.rest = null;
+    sendCommand('stop');
     hideToast(); closeAll();
     $('spentTime').textContent = hms(S.workSeconds);
     el.workDone.showModal(); render();
@@ -267,53 +276,105 @@
 
   el.startStop.addEventListener('click', () => {
     if (S.working) { finishWork(); return; }
-    S.working = true; checkEvents(); render();
+    S.working = true; S.yellowShown = false; S.redShown = false; S.remindAt = null;
+    resetScoreLocally(); S.autoRun = true;
+    sendCommand('start'); render();
   });
   el.connectBtn.addEventListener('click', connectDevice);
 
-  function sendCommand(cmd) {
-    // Web -> ESP32. Replace with the command format agreed with the hardware team.
-    if (S.socket && S.socket.readyState === 1) S.socket.send(JSON.stringify({ command: cmd }));
-    else console.info('[command]', cmd);
+  /* ---------- Serial port (Web Serial) ---------- */
+  const enc = new TextEncoder();
+  function sendCommand(name) {
+    const line = CONFIG.commands[name]; if (!line) return;
+    if (S.writer) S.writer.write(enc.encode(line + '\n')).catch((e) => console.warn('[serial write]', e));
+    else console.info('[command]', line);
   }
+
+  function setMsg(text) { el.connectMsg.textContent = text || ''; el.connectMsg.hidden = !text; }
+
+  async function connectSerial() {
+    let port;
+    try { port = await navigator.serial.requestPort(); }            // the browser shows the COM-port picker
+    catch (_) { S.connecting = false; render(); return; }            // user closed the picker
+    try { await port.open(CONFIG.serial); }
+    catch (_) { S.connecting = false; setMsg('Could not open the port. Close other programs that use it (for example the Arduino Serial Monitor) and try again.'); render(); return; }
+    S.port = port;
+    S.writer = port.writable.getWriter();
+    const dec = new TextDecoderStream();
+    S.readClosed = port.readable.pipeTo(dec.writable).catch(() => {});
+    S.reader = dec.readable.getReader();
+    S.firstTimer = setTimeout(() => {   // port opened but the device never answered
+      if (S.connected) return;
+      setMsg('No data from the device. Check the cable and that the firmware is running (115200 baud).');
+      disconnect();
+    }, CONFIG.connectTimeoutMs);
+    readLoop(S.reader);
+  }
+
+  async function readLoop(reader) {
+    let buf = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) { handleLine(buf.slice(0, i).trim()); buf = buf.slice(i + 1); }
+        if (buf.length > 4096) buf = '';   // never-ending garbage without a newline
+      }
+    } catch (_) { /* cable removed */ }
+    if (S.reader === reader) { setMsg(S.connected ? 'The device was disconnected.' : ''); disconnect(); }
+  }
+
+  function handleLine(line) {
+    if (line[0] !== '{') return;    // ESP32 boot messages and other text are ignored
+    try { onData(JSON.parse(line)); } catch (_) { /* half-received line */ }
+  }
+
+  async function closeSerial() {
+    const { port, reader, writer, readClosed } = S;
+    S.port = null; S.reader = null; S.writer = null; S.readClosed = null; clearTimeout(S.firstTimer);
+    try { if (reader) await reader.cancel(); } catch (_) { /* noop */ }
+    try { if (readClosed) await readClosed; } catch (_) { /* noop */ }
+    try { if (reader) reader.releaseLock(); } catch (_) { /* noop */ }
+    try { if (writer) writer.releaseLock(); } catch (_) { /* noop */ }
+    try { if (port) await port.close(); } catch (_) { /* noop */ }
+  }
+  if (HAS_SERIAL) navigator.serial.addEventListener('disconnect', (e) => { if (e.target === S.port) { setMsg('The device was disconnected.'); disconnect(); } });
 
   /* ---------- Connection ---------- */
   function connectDevice() {
     if (S.connected || S.connecting) return;
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); // needs a user click
+    setMsg('');
     S.connecting = true; render();
-    if (CONFIG.wsUrl) {
-      const ws = new WebSocket(CONFIG.wsUrl);
-      S.socket = ws;
-      ws.onopen = () => { S.connecting = false; S.connected = true; render(); announce('Connected to Smart Wrist'); };
-      ws.onmessage = (m) => { try { onData(JSON.parse(m.data)); } catch (_) { /* ignore bad frames */ } };
-      ws.onclose = () => disconnect();
-      ws.onerror = () => { S.connecting = false; render(); };
-    } else {
-      setTimeout(() => { S.connecting = false; S.connected = true; refreshPressure(); render(); announce('Connected to Smart Wrist'); }, 1000);
-    }
+    if (DEMO) setTimeout(() => { S.connecting = false; S.connected = true; render(); announce('Connected to Smart Wrist (demo)'); }, 1000);
+    else connectSerial();
   }
 
   function disconnect() {
-    if (S.socket) { try { S.socket.close(); } catch (_) { /* noop */ } S.socket = null; }
-    Object.assign(S, { connected: false, connecting: false, live: false, working: false, workSeconds: 0, score: 0, autoRun: true, yellowShown: false, redShown: false, remindAt: null });
+    closeSerial();
+    Object.assign(S, { connected: false, connecting: false, live: false, working: false, workSeconds: 0, score: 0, fl: 0, fr: 0, zone: '', autoRun: true, yellowShown: false, redShown: false, remindAt: null, holdUntil: 0 });
     hideToast(); closeAll(); S.rest = null; render();
   }
 
-  /* ---------- Real data entry point ---------- */
+  /* ---------- Data from the ESP32 ---------- */
   function onData(d) {
-    S.live = true; S.connected = true; S.connecting = false;
-    S.left = Number(d.left_pressure) || 0;
-    S.right = Number(d.right_pressure) || 0;
+    clearTimeout(S.firstTimer);
+    if (!S.connected) { S.connected = true; S.connecting = false; announce('Connected to Smart Wrist'); }
+    S.live = true;
+    if (Date.now() < S.holdUntil) { render(); return; }
+    S.zone = String(d.zone || '');
     S.score = clamp(Number(d.fatigue_score) || 0, 0, 100);
+    S.fl = clamp(Number(d.fatigue_left) || 0, 0, 100);
+    S.fr = clamp(Number(d.fatigue_right) || 0, 0, 100);
     render(); checkEvents();
   }
 
-  /* ---------- Simulator ---------- */
-  function refreshPressure() {
-    const s = S.score, noise = () => (Math.random() - 0.5) * 16;
-    S.left = 250 + s * 3.5 + noise();
-    S.right = 250 + s * 3 + Math.max(0, s - 40) * 25 + noise();
+  /* ---------- Simulator (demo mode only) ---------- */
+  function simulate() {
+    if (S.working && !S.rest && S.autoRun && S.score < CONFIG.score.red) S.score = Math.min(CONFIG.score.red, S.score + CONFIG.autoRate);
+    S.fl = S.score * 0.92; S.fr = S.score;
   }
 
   setInterval(() => {
@@ -324,26 +385,25 @@
       if (S.rest.type === 'exercise') { const n = stepOf(S.rest); if (n !== S.rest.step) { S.rest.step = n; showStep(true); } }
       paintRest();
     }
-    if (!S.live) {
-      if (S.working && !S.rest && S.autoRun && S.score < CONFIG.score.red + 6) S.score = Math.min(100, S.score + CONFIG.autoRate);
-      refreshPressure();
-    }
+    if (DEMO) simulate();
     render(); checkEvents();
   }, 1000);
 
-  /* ---------- Demo controls (safe to delete) ---------- */
+  /* ---------- Demo controls (only visible with ?demo, safe to delete) ---------- */
+  $('demo').hidden = !DEMO;
+  if (!HAS_SERIAL && !params.has('demo')) setMsg('This browser cannot read the USB device, so the demo simulator is used. Open the page in Chrome or Edge for the real device.');
   const demoToggle = $('demoToggle'), demoBody = $('demoBody');
   demoToggle.addEventListener('click', () => {
     demoBody.hidden = !demoBody.hidden; demoToggle.setAttribute('aria-expanded', String(!demoBody.hidden));
   });
-  const SET = { green: 30, yellow: 58, red: 87 };
+  const SET = { green: 30, yellow: 80, red: 100 };
   document.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.demo;
     if (k in SET) {
       if (!S.connected) return;
-      S.live = false; S.autoRun = false; S.score = SET[k]; refreshPressure(); render(); checkEvents();
+      S.autoRun = false; S.score = SET[k]; simulate(); render(); checkEvents();
     } else if (k === 'auto') {
-      if (S.connected) { S.autoRun = true; S.score = 0; S.yellowShown = false; S.redShown = false; refreshPressure(); render(); }
+      if (S.connected) { S.autoRun = true; S.score = 0; S.yellowShown = false; S.redShown = false; simulate(); render(); }
     } else if (k === 'disconnect') disconnect();
   }));
 

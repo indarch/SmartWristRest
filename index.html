@@ -70,10 +70,6 @@
           <g transform="translate(240 0) scale(-1 1)"><use href="#hand-open" width="240" height="280"/></g>
           <circle cx="120" cy="238" r="84" fill="url(#glowL)"/>
         </svg>
-        <div class="reading" id="readL" hidden>
-          <span class="chip small" id="chipL" data-tone="neutral"><span>—</span></span>
-          <span class="adc"><b id="adcL">—</b> ADC</span>
-        </div>
       </article>
       <article class="hand-panel" id="panelR" data-level="idle">
         <h3>Right Hand</h3>
@@ -82,15 +78,12 @@
           <use href="#hand-open" width="240" height="280"/>
           <circle cx="120" cy="238" r="84" fill="url(#glowR)"/>
         </svg>
-        <div class="reading" id="readR" hidden>
-          <span class="chip small" id="chipR" data-tone="neutral"><span>—</span></span>
-          <span class="adc"><b id="adcR">—</b> ADC</span>
-        </div>
       </article>
     </div>
 
     <div class="connect-row" id="connectRow">
       <button class="btn primary wide" id="connectBtn" type="button">Connect to Smart Wrist</button>
+      <p class="connect-msg" id="connectMsg" role="alert" hidden></p>
     </div>
   </section>
 
@@ -206,7 +199,7 @@
 </dialog>
 
 <!-- Demo controls: delete this block (and the demo section in script.js) for production -->
-<aside class="demo" id="demo" aria-label="Demo controls">
+<aside class="demo" id="demo" aria-label="Demo controls" hidden>
   <button class="demo-toggle" type="button" id="demoToggle" aria-expanded="false">Demo controls</button>
   <div class="demo-body" id="demoBody" hidden>
     <p>Simulate the sensor</p>
