@@ -1,11 +1,13 @@
-/* Smart Wrist-Rest dashboard
+/* Wrist Rest dashboard
  *
  * Flow
- *  1. Not Connected -> "Connect to Smart Wrist" opens the COM port (Web Serial) -> Connected
+ *  1. Not Connected -> "Connect to Wrist Rest" opens the COM port (Web Serial) -> Connected
  *  2. Start (Work Mode): sends START, the ESP32 starts counting the fatigue score from 0
  *  3. zone WARNING          -> yellow notification (bottom-right)
  *  4. zone EXCESSIVE_STRAIN -> "It's Time for Break" pop-up (the ESP32 also gives its haptic nudge)
- *  5. Wrist Massage / Finger Exercise (1 min) -> Done -> "Your wrists got a good rest" -> score back to 0
+ *  5. Wrist Massage (timer wheel, default 1 min) / Finger Exercise (1 min) -> Start -> Done -> "Your wrist massage is done"
+ *     / "Your finger exercise is done" -> score back to 0
+ *     X during a break -> "Are you sure you want to end your break?" -> Yes: back to the dashboard, score unchanged / No: back to the break
  *  6. Stop -> total time pop-up -> Back to Dashboard -> first screen (port closed)
  *
  * Serial link (must match the firmware): 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control.
@@ -34,13 +36,16 @@
       start: 'START', stop: 'STOP', reset: 'RESET_FATIGUE',
       massageStart: 'START_MASSAGE', massageStop: 'STOP_MASSAGE',
       massagePause: 'PAUSE_MASSAGE', massageResume: 'RESUME_MASSAGE',
+      massageSetSec: 'SET_MASSAGE_SEC:',   // + seconds, sent right before START_MASSAGE (needs the firmware patch)
+      massageCancel: 'CANCEL_MASSAGE',     // leave the massage early: motors off, fatigue score NOT reset (needs the firmware patch)
     },
     hand: { yellow: 75, red: 99.5 },      // per-hand colour from fatigue_left / fatigue_right (firmware: warning 75, excessive 100)
     score: { yellow: 75, red: 100 },      // only used by the simulator / when "zone" is missing
     remindMs: 10 * 60 * 1000 * K,   // break pop-up comes back this long after pressing X (while still red)
     toastMs: 8000,                  // how long the yellow notification stays
     autoRate: 1.8,                  // simulator: score points per second while working
-    massageSeconds: Math.round(60 * K),
+    massageDefaultSeconds: 60,      // the timer wheel starts here
+    massageMaxSeconds: 10 * 60,     // longest massage the wheel allows
     exerciseSeconds: Math.round(60 * K), // split into 4 equal steps (15 s each)
     doneOnlyWhenFinished: true,     // false = Done can be pressed at any time
     steps: [
@@ -75,7 +80,7 @@
     gauge: $('gauge'), gaugeFill: $('gaugeFill'), scoreNum: $('scoreNum'),
     workChip: $('workChip'), workTimer: $('workTimer'), startStop: $('startStopBtn'),
     massageBtn: $('massageBtn'), exerciseBtn: $('exerciseBtn'),
-    connectMsg: $('connectMsg'), toast: $('toast'), brk: $('dlgBreak'), notRest: $('dlgNotRest'), massage: $('dlgMassage'), exercise: $('dlgExercise'), restDone: $('dlgRestDone'), workDone: $('dlgWorkDone'), live: $('live'),
+    connectMsg: $('connectMsg'), toast: $('toast'), brk: $('dlgBreak'), notRest: $('dlgNotRest'), massage: $('dlgMassage'), exercise: $('dlgExercise'), confirm: $('dlgConfirm'), restDone: $('dlgRestDone'), workDone: $('dlgWorkDone'), live: $('live'),
   };
 
   function setChip(chip, tone, text) {
@@ -91,11 +96,14 @@
     setChip(el.connChip, S.connected ? 'green' : 'red', S.connected ? 'Connected' : S.connecting ? 'Connecting…' : 'Not Connected');
     el.connectRow.hidden = S.connected;
     el.connectBtn.disabled = S.connecting;
-    el.connectBtn.textContent = S.connecting ? 'Connecting…' : 'Connect to Smart Wrist';
+    el.connectBtn.textContent = S.connecting ? 'Connecting…' : 'Connect to Wrist Rest';
 
     for (const [side, val] of [['L', S.fl], ['R', S.fr]]) {
       $('panel' + side).dataset.level = showData ? handLevel(val) : (S.connected ? 'ready' : 'idle');
     }
+
+    $('legend').classList.toggle('live', showData);   // highlight the current state under the hands
+    document.querySelectorAll('#legend li').forEach((li) => li.classList.toggle('on', showData && li.dataset.lv === level));
 
     el.gauge.dataset.level = showData ? level : 'idle';
     el.gaugeFill.setAttribute('stroke-dasharray', `${showData ? clamp(S.score, 0, 100) : 0} 100`);
@@ -119,7 +127,7 @@
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     if (!document.hidden) return; // the page itself is visible, no need to duplicate
     try {
-      const n = new Notification(title, { body, tag: 'smart-wrist-rest', requireInteraction: !!sticky });
+      const n = new Notification(title, { body, tag: 'wrist-rest', requireInteraction: !!sticky });
       n.onclick = () => { window.focus(); n.close(); };
     } catch (_) { /* some browsers only allow notifications from a service worker */ }
   }
@@ -139,7 +147,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, CONFIG.toastMs);
     announce('Ease up a little. Relax your wrist!');
-    systemNotify('Smart Wrist-Rest', 'Ease up a little. Relax your wrist!', false);
+    systemNotify('Wrist Rest', 'Ease up a little. Relax your wrist!', false);
     flashTitle('Relax your wrist');
   }
   function hideToast() { el.toast.classList.remove('in'); el.toast.hidden = true; }
@@ -151,8 +159,9 @@
     flashTitle("It's Time for Break");
   }
   function closeBreak() { if (el.brk.open) el.brk.close(); }
-  const anyOpen = () => [el.brk, el.notRest, el.massage, el.exercise, el.restDone, el.workDone].some((d) => d.open);
-  const closeAll = () => [el.brk, el.notRest, el.massage, el.exercise, el.restDone, el.workDone].forEach((d) => { if (d.open) d.close(); });
+  const allDialogs = () => [el.brk, el.notRest, el.massage, el.exercise, el.confirm, el.restDone, el.workDone];
+  const anyOpen = () => allDialogs().some((d) => d.open);
+  const closeAll = () => allDialogs().forEach((d) => { if (d.open) d.close(); });
 
   /* ---------- Level events ---------- */
   function checkEvents() {
@@ -177,7 +186,10 @@
   });
   el.brk.addEventListener('cancel', (e) => { e.preventDefault(); $('breakX').click(); });
   $('notRestX').addEventListener('click', () => el.notRest.close());
-  [el.massage, el.exercise, el.restDone, el.workDone].forEach((d) => d.addEventListener('cancel', (e) => e.preventDefault())); // only Done closes them
+  [el.restDone, el.workDone].forEach((d) => d.addEventListener('cancel', (e) => e.preventDefault())); // only their button closes them
+  el.massage.addEventListener('cancel', (e) => { e.preventDefault(); $('massageX').click(); });   // Esc = X
+  el.exercise.addEventListener('cancel', (e) => { e.preventDefault(); $('exX').click(); });
+  el.confirm.addEventListener('cancel', (e) => { e.preventDefault(); $('confirmNo').click(); });  // Esc = No
 
   /* Soft chime (Web Audio, no sound file needed) */
   let audio = null;
@@ -198,6 +210,54 @@
   /* Exercise illustrations come from exercise-art.js (exported from Figma) */
   const ART = { fist: () => EX_ART.fist, pray: () => EX_ART.pray, rotate: () => EX_ART.rotate, shake: () => EX_ART.shake };
 
+  /* ---------- Timer wheel (hh : mm : ss, like a phone timer) ---------- */
+  const PK = { v: { h: 0, m: 1, s: 0 }, units: ['h', 'm', 's'], built: false, timers: {} };
+  const pkCol = (u) => document.querySelector(`#massagePicker [data-unit="${u}"]`);
+  const pkRange = (u) => {
+    const max = CONFIG.massageMaxSeconds;
+    return u === 'h' ? Math.floor(max / 3600) : u === 'm' ? (max >= 3600 ? 59 : Math.floor(max / 60)) : 59;
+  };
+  const pkItemH = (col) => (col.firstElementChild && col.firstElementChild.offsetHeight) || 44;
+  const pkTotal = () => PK.v.h * 3600 + PK.v.m * 60 + PK.v.s;
+
+  function pkMark() {
+    PK.units.forEach((u) => {
+      const col = pkCol(u);
+      [...col.children].forEach((it, i) => it.classList.toggle('sel', i === PK.v[u]));
+      col.setAttribute('aria-valuenow', PK.v[u]);
+      col.setAttribute('aria-valuemin', 0);
+      col.setAttribute('aria-valuemax', pkRange(u));
+    });
+    $('massageStart').disabled = pkTotal() < 1;
+  }
+  function pkScroll(u, i, smooth) { const col = pkCol(u); col.scrollTo({ top: i * pkItemH(col), behavior: smooth ? 'smooth' : 'auto' }); }
+  function pkSet(total, smooth) {   // total in seconds
+    const t = clamp(Math.round(total), 0, CONFIG.massageMaxSeconds);
+    PK.v = { h: Math.floor(t / 3600), m: Math.floor((t % 3600) / 60), s: t % 60 };
+    PK.units.forEach((u) => pkScroll(u, PK.v[u], smooth));
+    pkMark();
+  }
+  function pkBuild() {
+    if (PK.built) return; PK.built = true;
+    PK.units.forEach((u) => {
+      const col = pkCol(u);
+      for (let i = 0; i <= pkRange(u); i++) {
+        const d = document.createElement('div'); d.className = 'pk-item'; d.dataset.i = i; d.textContent = pad(i); col.appendChild(d);
+      }
+      col.addEventListener('scroll', () => {
+        const i = clamp(Math.round(col.scrollTop / pkItemH(col)), 0, pkRange(u));
+        if (i !== PK.v[u]) { PK.v[u] = i; pkMark(); }
+        clearTimeout(PK.timers[u]);
+        PK.timers[u] = setTimeout(() => { if (pkTotal() > CONFIG.massageMaxSeconds) pkSet(CONFIG.massageMaxSeconds, true); }, 140);   // over the limit -> snap back to the maximum
+      }, { passive: true });
+      col.addEventListener('click', (e) => { const it = e.target.closest('.pk-item'); if (it) pkScroll(u, +it.dataset.i, true); });
+      col.addEventListener('keydown', (e) => {
+        const d = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0; if (!d) return;
+        e.preventDefault(); pkScroll(u, clamp(PK.v[u] + d, 0, pkRange(u)), true);
+      });
+    });
+  }
+
   /* ---------- Rest sessions ---------- */
   const mmss = (s) => `${pad(Math.floor(s / 60))} : ${pad(s % 60)}`;
   const msShort = (s) => `${Math.floor(s / 60)} : ${pad(s % 60)}`;
@@ -211,7 +271,7 @@
     if (withChime) chime();
   }
   function paintRest() {
-    const r = S.rest; if (!r) return;
+    const r = S.rest; if (!r || !r.started) return;
     if (r.type === 'massage') {
       $('massageCount').textContent = mmss(r.remaining);
       $('massageDone').disabled = CONFIG.doneOnlyWhenFinished && r.remaining > 0;
@@ -221,27 +281,51 @@
     }
   }
 
-  function startRest(type) {
-    closeAll(); hideToast(); S.remindAt = null;
-    const total = type === 'massage' ? CONFIG.massageSeconds : CONFIG.exerciseSeconds;
-    S.rest = { type, paused: false, remaining: total, total, step: 0 };
+  /* A break has two phases: "setup" (before Start) and "running" (after Start) */
+  function setPhase(type, running) {
     if (type === 'massage') {
-      $('massagePause').textContent = 'Pause'; $('rings').classList.remove('paused');
-      el.massage.showModal(); sendCommand('massageStart');
+      $('massageSetup').hidden = running; $('massageRun').hidden = !running;
+      $('massageLead').textContent = running ? 'Rest your wrist on the pad and relax' : 'Choose how long you want your massage';
     } else {
-      $('exPause').textContent = 'Pause'; $('exArt').classList.remove('paused');
-      showStep(false); el.exercise.showModal(); // exercise is web-only, the ESP32 is not involved
+      ['exStep', 'exCount', 'exText'].forEach((id) => { $(id).hidden = !running; });
+      $('exStartRow').hidden = running; $('exRunRow').hidden = !running;
+      $('exArt').classList.toggle('paused', !running);   // still picture before Start
+    }
+  }
+
+  function openRest(type) {   // Wrist Massage / Finger Exercise pressed: show the start screen
+    closeAll(); hideToast(); S.remindAt = null;
+    S.rest = { type, started: false, paused: false, remaining: 0, total: 0, step: 0 };
+    if (type === 'massage') {
+      pkBuild(); setPhase('massage', false); el.massage.showModal(); pkSet(CONFIG.massageDefaultSeconds, false);
+    } else {
+      showStep(false); setPhase('exercise', false); el.exercise.showModal();   // exercise is web-only, the ESP32 is not involved
+    }
+    render();
+  }
+
+  function beginRest() {   // Start pressed
+    const r = S.rest; if (!r || r.started) return;
+    if (r.type === 'massage') {
+      const picked = pkTotal(); if (picked < 1) return;
+      r.total = r.remaining = Math.max(1, Math.round(picked * K));
+      r.started = true; setPhase('massage', true);
+      $('massagePause').textContent = 'Pause'; $('rings').classList.remove('paused');
+      sendCommand('massageSetSec', picked); sendCommand('massageStart');
+    } else {
+      r.total = r.remaining = CONFIG.exerciseSeconds; r.step = 0; r.started = true;
+      setPhase('exercise', true); $('exPause').textContent = 'Pause'; showStep(false);
     }
     paintRest(); render();
   }
 
-  function togglePause() {
-    const r = S.rest; if (!r) return;
-    r.paused = !r.paused;
-    const label = r.paused ? 'Resume' : 'Pause';
-    if (r.type === 'massage') { $('massagePause').textContent = label; $('rings').classList.toggle('paused', r.paused); sendCommand(r.paused ? 'massagePause' : 'massageResume'); }
-    else { $('exPause').textContent = label; $('exArt').classList.toggle('paused', r.paused); }
+  function setPaused(r, paused) {
+    r.paused = paused;
+    const label = paused ? 'Resume' : 'Pause';
+    if (r.type === 'massage') { $('massagePause').textContent = label; $('rings').classList.toggle('paused', paused); sendCommand(paused ? 'massagePause' : 'massageResume'); }
+    else { $('exPause').textContent = label; $('exArt').classList.toggle('paused', paused); }
   }
+  function togglePause() { const r = S.rest; if (r && r.started) setPaused(r, !r.paused); }
 
   function resetScoreLocally() {
     S.score = 0; S.fl = 0; S.fr = 0; S.zone = '';
@@ -254,10 +338,38 @@
     S.rest = null;
     resetScoreLocally(); S.autoRun = true;   // the simulator starts climbing again
     S.yellowShown = false; S.redShown = false; S.remindAt = null;
+    $('rdTitle').textContent = r.type === 'massage' ? 'Your wrist massage is done' : 'Your finger exercise is done';
     closeAll(); el.restDone.showModal(); render();
     window.dispatchEvent(new CustomEvent('smartwrist:rest-done', { detail: { type: r.type } }));
   }
   $('restDoneBack').addEventListener('click', () => { el.restDone.close(); render(); });
+
+  /* Leave a break early: the fatigue score stays as it is and the work timer keeps going */
+  function leaveRest() {
+    const r = S.rest; if (!r) return;
+    if (r.type === 'massage' && r.started) sendCommand('massageCancel');   // motors off, score not reset
+    S.rest = null;
+    const lv = levelFromScore(S.score);
+    S.zone = ''; S.holdUntil = Date.now() + 800;                  // the last packets still say "MASSAGE"; judge by the score meanwhile
+    S.yellowShown = lv !== 'green'; S.redShown = lv === 'red';    // do not pop the same warning up again right away
+    S.remindAt = lv === 'red' ? Date.now() + CONFIG.remindMs : null;   // red: the break pop-up comes back later, like after the X on it
+    closeAll(); render();
+  }
+  let pausedBeforeConfirm = false;
+  function askLeaveRest() {   // X on the massage / exercise pop-up
+    const r = S.rest; if (!r) return;
+    if (!r.started) { leaveRest(); return; }   // nothing is running yet: just close
+    pausedBeforeConfirm = r.paused;
+    if (!r.paused) setPaused(r, true);         // the break waits while the question is open
+    if (!el.confirm.open) el.confirm.showModal();
+  }
+  $('confirmYes').addEventListener('click', () => { el.confirm.close(); leaveRest(); });
+  $('confirmNo').addEventListener('click', () => {
+    el.confirm.close();
+    if (S.rest && S.rest.started && !pausedBeforeConfirm) setPaused(S.rest, false);   // back to the massage / exercise
+  });
+  $('massageX').addEventListener('click', askLeaveRest);
+  $('exX').addEventListener('click', askLeaveRest);
 
   function finishWork() {
     S.working = false; S.rest = null;
@@ -268,11 +380,13 @@
   }
   $('workDoneBack').addEventListener('click', () => disconnect()); // back to the very first screen
 
+  $('massageStart').addEventListener('click', beginRest);
+  $('exStart').addEventListener('click', beginRest);
   $('massagePause').addEventListener('click', togglePause);
   $('exPause').addEventListener('click', togglePause);
   $('massageDone').addEventListener('click', finishRest);
   $('exDone').addEventListener('click', finishRest);
-  document.querySelectorAll('[data-rest]').forEach((b) => b.addEventListener('click', () => startRest(b.dataset.rest)));
+  document.querySelectorAll('[data-rest]').forEach((b) => b.addEventListener('click', () => openRest(b.dataset.rest)));
 
   el.startStop.addEventListener('click', () => {
     if (S.working) { finishWork(); return; }
@@ -284,8 +398,9 @@
 
   /* ---------- Serial port (Web Serial) ---------- */
   const enc = new TextEncoder();
-  function sendCommand(name) {
-    const line = CONFIG.commands[name]; if (!line) return;
+  function sendCommand(name, arg) {
+    const base = CONFIG.commands[name]; if (!base) return;
+    const line = base + (arg === undefined ? '' : arg);
     if (S.writer) S.writer.write(enc.encode(line + '\n')).catch((e) => console.warn('[serial write]', e));
     else console.info('[command]', line);
   }
@@ -348,7 +463,7 @@
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); // needs a user click
     setMsg('');
     S.connecting = true; render();
-    if (DEMO) setTimeout(() => { S.connecting = false; S.connected = true; render(); announce('Connected to Smart Wrist (demo)'); }, 1000);
+    if (DEMO) setTimeout(() => { S.connecting = false; S.connected = true; render(); announce('Connected to Wrist Rest (demo)'); }, 1000);
     else connectSerial();
   }
 
@@ -361,7 +476,7 @@
   /* ---------- Data from the ESP32 ---------- */
   function onData(d) {
     clearTimeout(S.firstTimer);
-    if (!S.connected) { S.connected = true; S.connecting = false; announce('Connected to Smart Wrist'); }
+    if (!S.connected) { S.connected = true; S.connecting = false; announce('Connected to Wrist Rest'); }
     S.live = true;
     if (Date.now() < S.holdUntil) { render(); return; }
     S.zone = String(d.zone || '');
@@ -380,7 +495,7 @@
   setInterval(() => {
     if (!S.connected) return;
     if (S.working && !S.rest) S.workSeconds += 1;
-    if (S.rest && !S.rest.paused && S.rest.remaining > 0) {
+    if (S.rest && S.rest.started && !S.rest.paused && S.rest.remaining > 0) {
       S.rest.remaining -= 1;
       if (S.rest.type === 'exercise') { const n = stepOf(S.rest); if (n !== S.rest.step) { S.rest.step = n; showStep(true); } }
       paintRest();
