@@ -293,3 +293,46 @@ dialog.modal.center-modal { align-items: center; text-align: center; width: min(
 
 .connect-row { flex-direction: column; align-items: center; gap: 10px; }
 .connect-msg { max-width: 420px; text-align: center; font-size: 13px; line-height: 1.45; color: var(--yellow); }
+
+
+/* ============ Heatmap legend (Safe / Getting Tired / Tired) ============ */
+.legend { justify-content: center; gap: 10px; margin-top: -4px; }
+.legend li {
+  --c: var(--neutral); --cf: var(--neutral-fg); --cb: var(--neutral-bg);
+  gap: 8px; padding: 6px 14px; border-radius: 999px; border: 1px solid transparent;
+  font-size: 13px; font-weight: 600; color: var(--muted); transition: opacity 0.3s, background 0.3s, border-color 0.3s, color 0.3s;
+}
+.legend li[data-lv="green"]  { --c: var(--green);  --cf: var(--green-fg);  --cb: var(--green-bg); }
+.legend li[data-lv="yellow"] { --c: var(--yellow); --cf: var(--yellow-fg); --cb: var(--yellow-bg); }
+.legend li[data-lv="red"]    { --c: var(--red);    --cf: var(--red-fg);    --cb: var(--red-bg); }
+.legend i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
+.legend.live li:not(.on) { opacity: 0.45; }
+.legend li.on { background: var(--cb); color: var(--cf); border-color: var(--c); }
+
+/* ============ Break pop-ups: phases, timer wheel, confirm ============ */
+.phase { display: flex; flex-direction: column; gap: 14px; }
+.center-modal .actions { align-self: stretch; }
+.center-modal .modal-head h2 { font-size: 17px; }
+dialog.modal.wide .actions .btn.primary:only-child { flex: 1; }
+
+.picker { position: relative; display: flex; align-items: center; justify-content: center; margin-top: 4px; }
+.pk-band {
+  position: absolute; left: 6px; right: 6px; top: 50%; height: 44px; transform: translateY(-50%);
+  border-radius: 12px; background: var(--card-2); border: 1px solid var(--line-2); pointer-events: none;
+}
+.pk-col {
+  position: relative; z-index: 1; width: 84px; height: 132px; padding: 44px 0; box-sizing: border-box;
+  overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; border-radius: 12px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32%, #000 68%, transparent);
+          mask-image: linear-gradient(to bottom, transparent, #000 32%, #000 68%, transparent);
+}
+.pk-col::-webkit-scrollbar { display: none; }
+.pk-col:focus-visible { outline: 2px solid var(--teal-fg); outline-offset: -2px; }
+.pk-item {
+  height: 44px; display: grid; place-items: center; scroll-snap-align: center; user-select: none; cursor: pointer;
+  font-family: var(--mono); font-size: 28px; font-weight: 700; opacity: 0.3; transition: opacity 0.15s;
+}
+.pk-item.sel { opacity: 1; }
+.pk-sep { position: relative; z-index: 1; width: 16px; text-align: center; font: 700 28px var(--mono); color: var(--muted); }
+.pk-labels { display: flex; justify-content: center; gap: 16px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pk-labels span { width: 84px; text-align: center; }
