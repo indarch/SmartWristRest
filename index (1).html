@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wrist Rest Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Robot-hand artwork -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8393A6"/><stop offset="0.5" stop-color="#4A5A6B"/><stop offset="1" stop-color="#2A3642"/>
+    </linearGradient>
+  </defs>
+  <symbol id="hand-open" viewBox="0 0 240 280">
+    <g fill="url(#metal)" stroke="#A9BBCC" stroke-opacity="0.35" stroke-width="1.2">
+      <g transform="rotate(-26 58 212)"><rect x="44" y="170" width="30" height="44" rx="12"/><rect x="45" y="130" width="28" height="36" rx="12"/></g>
+      <rect x="60" y="36" width="28" height="28" rx="11"/><rect x="60" y="68" width="28" height="28" rx="11"/><rect x="60" y="100" width="28" height="30" rx="11"/>
+      <rect x="94" y="14" width="28" height="30" rx="11"/><rect x="94" y="48" width="28" height="34" rx="11"/><rect x="94" y="86" width="28" height="44" rx="11"/>
+      <rect x="128" y="30" width="28" height="28" rx="11"/><rect x="128" y="62" width="28" height="30" rx="11"/><rect x="128" y="96" width="28" height="34" rx="11"/>
+      <rect x="162" y="62" width="26" height="22" rx="10"/><rect x="162" y="88" width="26" height="20" rx="10"/><rect x="162" y="112" width="26" height="18" rx="9"/>
+      <rect x="52" y="126" width="146" height="124" rx="34"/>
+    </g>
+    <rect x="76" y="160" width="98" height="58" rx="16" fill="#0C141C" fill-opacity="0.55" stroke="#5EEAD4" stroke-opacity="0.4"/>
+    <circle cx="125" cy="189" r="7" fill="none" stroke="#5EEAD4" stroke-opacity="0.8" stroke-width="2"/>
+    <rect x="76" y="244" width="98" height="26" rx="10" fill="#1B2733" stroke="#A9BBCC" stroke-opacity="0.35"/>
+    <g fill="#5EEAD4"><circle cx="74" cy="66" r="3"/><circle cx="74" cy="98" r="3"/><circle cx="108" cy="46" r="3"/><circle cx="108" cy="84" r="3"/><circle cx="142" cy="60" r="3"/><circle cx="142" cy="94" r="3"/><circle cx="175" cy="86" r="3"/><circle cx="175" cy="110" r="3"/><circle cx="59" cy="168" r="3" transform="rotate(-26 58 212)"/></g>
+  </symbol>
+  <symbol id="hand-fist" viewBox="0 0 240 280">
+    <g fill="url(#metal)" stroke="#A9BBCC" stroke-opacity="0.35" stroke-width="1.2">
+      <rect x="44" y="104" width="152" height="146" rx="38"/>
+      <rect x="50" y="52" width="34" height="76" rx="15"/><rect x="86" y="44" width="34" height="84" rx="15"/><rect x="122" y="46" width="34" height="82" rx="15"/><rect x="158" y="56" width="34" height="72" rx="15"/>
+      <g transform="rotate(-14 60 160)"><rect x="36" y="130" width="104" height="38" rx="17"/></g>
+    </g>
+    <rect x="76" y="184" width="98" height="46" rx="14" fill="#0C141C" fill-opacity="0.55" stroke="#5EEAD4" stroke-opacity="0.4"/>
+    <g fill="#5EEAD4"><circle cx="67" cy="98" r="3"/><circle cx="103" cy="92" r="3"/><circle cx="139" cy="93" r="3"/><circle cx="175" cy="100" r="3"/></g>
+  </symbol>
+  <symbol id="logo" viewBox="0 0 40 40">
+    <g stroke="#5EEAD4" stroke-width="3" stroke-linecap="round" fill="none"><path d="M14 20V13M19 20V10M24 20V12M29 21V15"/><path d="M12 24c0 5 4 8 9 8s9-3 9-8"/></g>
+  </symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo"><svg width="28" height="28" aria-hidden="true"><use href="#logo"/></svg></span>
+    <div>
+      <h1>Wrist Rest</h1>
+      <p>Dashboard</p>
+    </div>
+  </div>
+  <span class="chip" id="connChip" data-tone="red"><i></i><span>Not Connected</span></span>
+</header>
+
+<main class="layout">
+
+  <section class="card heat" aria-labelledby="heat-title">
+    <h2 id="heat-title">Dual-Hand Heatmap</h2>
+
+    <div class="hands">
+      <article class="hand-panel" id="panelL" data-level="idle">
+        <h3>Left Hand</h3>
+        <svg class="hand-svg" viewBox="0 0 240 280" role="img" aria-label="Left hand pressure">
+          <defs><radialGradient id="glowL" cx="0.5" cy="0.5" r="0.5"><stop offset="0" style="stop-color:var(--heat);stop-opacity:.9"/><stop offset="0.55" style="stop-color:var(--heat);stop-opacity:.45"/><stop offset="1" style="stop-color:var(--heat);stop-opacity:0"/></radialGradient></defs>
+          <g transform="translate(240 0) scale(-1 1)"><use href="#hand-open" width="240" height="280"/></g>
+          <circle cx="120" cy="238" r="84" fill="url(#glowL)"/>
+        </svg>
+        <p class="hand-status" id="statusL" hidden><i></i><span></span></p>
+      </article>
+      <article class="hand-panel" id="panelR" data-level="idle">
+        <h3>Right Hand</h3>
+        <svg class="hand-svg" viewBox="0 0 240 280" role="img" aria-label="Right hand pressure">
+          <defs><radialGradient id="glowR" cx="0.5" cy="0.5" r="0.5"><stop offset="0" style="stop-color:var(--heat);stop-opacity:.9"/><stop offset="0.55" style="stop-color:var(--heat);stop-opacity:.45"/><stop offset="1" style="stop-color:var(--heat);stop-opacity:0"/></radialGradient></defs>
+          <use href="#hand-open" width="240" height="280"/>
+          <circle cx="120" cy="238" r="84" fill="url(#glowR)"/>
+        </svg>
+        <p class="hand-status" id="statusR" hidden><i></i><span></span></p>
+      </article>
+    </div>
+
+    <div class="connect-row" id="connectRow">
+      <button class="btn primary wide" id="connectBtn" type="button">Connect to Wrist Rest</button>
+      <p class="connect-msg" id="connectMsg" role="alert" hidden></p>
+    </div>
+  </section>
+
+  <aside class="side">
+
+    <section class="card gauge-card" aria-labelledby="score-title">
+      <h2 id="score-title">Fatigue Score</h2>
+      <div class="gauge" id="gauge" data-level="idle">
+        <svg viewBox="0 0 300 160" role="img" aria-label="Fatigue Score" id="gaugeSvg">
+          <path d="M 30 150 A 120 120 0 0 1 270 150" pathLength="100" class="g-track"/>
+          <path d="M 30 150 A 120 120 0 0 1 270 150" pathLength="100" class="g-fill" id="gaugeFill" stroke-dasharray="0 100"/>
+        </svg>
+        <div class="g-num"><b id="scoreNum">0</b><span>/100</span></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="work-title">
+      <div class="card-head">
+        <h2 id="work-title">Work Mode</h2>
+        <span class="chip small" id="workChip" data-tone="red"><i></i><span>Off</span></span>
+      </div>
+      <div class="work-row">
+        <div class="timer" id="workTimer" role="timer" aria-live="off">00 : 00 : 00</div>
+        <button class="btn small" id="startStopBtn" type="button" disabled>Start</button>
+      </div>
+    </section>
+
+    <section class="card rest" aria-labelledby="rest-title">
+      <h2 id="rest-title">Rest Time</h2>
+      <button class="rest-btn" id="massageBtn" type="button" data-rest="massage" disabled>Wrist Massage</button>
+      <button class="rest-btn" id="exerciseBtn" type="button" data-rest="exercise" disabled>Exercise</button>
+    </section>
+
+  </aside>
+</main>
+
+<div class="sr-only" aria-live="polite" id="live"></div>
+
+<!-- Yellow: small notification in the bottom-right corner -->
+<div class="toast" id="toast" role="status" hidden>
+  <span class="toast-logo"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg></span>
+  <div>
+    <b>Wrist Rest</b>
+    <p>Ease up a little. Relax your wrist!</p>
+  </div>
+</div>
+
+<!-- Red: break pop-up -->
+<dialog id="dlgBreak" class="modal" aria-labelledby="bTitle">
+  <button class="x" type="button" aria-label="Close" id="breakX">X</button>
+  <div class="modal-head">
+    <span class="logo"><svg width="28" height="28" aria-hidden="true"><use href="#logo"/></svg></span>
+    <h2 id="bTitle">It’s Time for Break
+      <svg class="horn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3a1 1 0 0 0 1 1h2l8 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M18 9a4 4 0 0 1 0 6"/></svg>
+    </h2>
+  </div>
+  <button class="opt" type="button" data-rest="massage"><b>Wrist Massage</b><span>Set timer</span></button>
+  <button class="opt" type="button" data-rest="exercise"><b>Finger Exercise</b><span>1 min</span></button>
+</dialog>
+
+<!-- Break postponed (after X) -->
+<dialog id="dlgNotRest" class="modal tall" aria-labelledby="nTitle">
+  <button class="x" type="button" aria-label="Close" id="notRestX">X</button>
+  <div class="modal-head">
+    <span class="logo"><svg width="28" height="28" aria-hidden="true"><use href="#logo"/></svg></span>
+    <h2 id="nTitle">It’s Time for Break
+      <svg class="horn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3a1 1 0 0 0 1 1h2l8 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M18 9a4 4 0 0 1 0 6"/></svg>
+    </h2>
+  </div>
+  <p class="notice" id="notRestText">We’ll notify you again in 10 minutes</p>
+</dialog>
+
+<!-- Wrist Massage: setup (timer wheel + Start) -> running (Pause / Done) -->
+<dialog id="dlgMassage" class="modal wide" aria-labelledby="mTitle">
+  <button class="x" type="button" aria-label="Close" id="massageX">X</button>
+  <div class="modal-head slim"><span class="logo sm"><svg width="22" height="22" aria-hidden="true"><use href="#logo"/></svg></span><h2 id="mTitle">Wrist Massage</h2></div>
+  <p class="lead center" id="massageLead">Choose how long you want your massage</p>
+
+  <div class="phase" id="massageSetup">
+    <div class="picker" id="massagePicker" role="group" aria-label="Massage duration, hours, minutes and seconds">
+      <div class="pk-band" aria-hidden="true"></div>
+      <div class="pk-col" data-unit="h" tabindex="0" role="spinbutton" aria-label="Hours"></div>
+      <span class="pk-sep" aria-hidden="true">:</span>
+      <div class="pk-col" data-unit="m" tabindex="0" role="spinbutton" aria-label="Minutes"></div>
+      <span class="pk-sep" aria-hidden="true">:</span>
+      <div class="pk-col" data-unit="s" tabindex="0" role="spinbutton" aria-label="Seconds"></div>
+    </div>
+    <div class="pk-labels" aria-hidden="true"><span>hr</span><span>min</span><span>sec</span></div>
+    <div class="actions"><button class="btn primary" type="button" id="massageStart">Start</button></div>
+  </div>
+
+  <div class="phase" id="massageRun" hidden>
+    <div class="rings on" id="rings" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="count" id="massageCount" role="timer" aria-live="off">01 : 00</div>
+    <div class="actions two">
+      <button class="btn" type="button" id="massagePause">Pause</button>
+      <button class="btn primary" type="button" id="massageDone" disabled>Done</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Finger Exercise: start screen (still step 1 + Start) -> running (4 steps, Pause / Done) -->
+<dialog id="dlgExercise" class="modal wide" aria-labelledby="eTitle">
+  <button class="x" type="button" aria-label="Close" id="exX">X</button>
+  <div class="modal-head slim"><span class="logo sm"><svg width="22" height="22" aria-hidden="true"><use href="#logo"/></svg></span><h2 id="eTitle">Finger Exercise</h2></div>
+  <p class="step-title" id="exStep" hidden>Step 1/4</p>
+  <div class="ex-panel">
+    <svg class="ex-art paused" id="exArt" fill="none" viewBox="440 395 528 245" role="img" aria-label="Exercise illustration"></svg>
+    <div class="count light" id="exCount" role="timer" aria-live="off" hidden>1 : 00</div>
+    <p class="ex-text" id="exText" hidden>Open and close your fist slowly</p>
+  </div>
+  <div class="actions" id="exStartRow">
+    <button class="btn primary" type="button" id="exStart">Start</button>
+  </div>
+  <div class="actions two" id="exRunRow" hidden>
+    <button class="btn" type="button" id="exPause">Pause</button>
+    <button class="btn primary" type="button" id="exDone" disabled>Done</button>
+  </div>
+</dialog>
+
+<!-- Leave a break early (X on the massage / exercise pop-up) -->
+<dialog id="dlgConfirm" class="modal center-modal" aria-labelledby="cTitle">
+  <div class="modal-head slim"><span class="logo sm"><svg width="22" height="22" aria-hidden="true"><use href="#logo"/></svg></span><h2 id="cTitle">Are you sure you want to end your break?</h2></div>
+  <div class="actions two">
+    <button class="btn" type="button" id="confirmNo">No</button>
+    <button class="btn primary" type="button" id="confirmYes">Yes</button>
+  </div>
+</dialog>
+
+<!-- Rest finished -->
+<dialog id="dlgRestDone" class="modal center-modal" aria-labelledby="rdTitle">
+  <div class="modal-head slim"><span class="logo sm"><svg width="22" height="22" aria-hidden="true"><use href="#logo"/></svg></span><h2 id="rdTitle">Your wrist massage is done</h2></div>
+  <svg class="check" width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="46" fill="#3DDC97"/><path d="M26 49l16 16 29-32" fill="none" stroke="#10241B" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <button class="btn small ghost" type="button" id="restDoneBack">Back</button>
+</dialog>
+
+<!-- Work finished -->
+<dialog id="dlgWorkDone" class="modal center-modal" aria-labelledby="wdTitle">
+  <div class="modal-head slim"><span class="logo sm"><svg width="22" height="22" aria-hidden="true"><use href="#logo"/></svg></span><h2 id="wdTitle">Your work is done !!</h2></div>
+  <div class="count" id="spentTime" role="status">00 : 00 : 00</div>
+  <p class="spent-label">Time spent</p>
+  <button class="btn small primary" type="button" id="workDoneBack">Back to Dashboard</button>
+</dialog>
+
+<!-- Demo controls: delete this block (and the demo section in script.js) for production -->
+<aside class="demo" id="demo" aria-label="Demo controls" hidden>
+  <button class="demo-toggle" type="button" id="demoToggle" aria-expanded="false">Demo controls</button>
+  <div class="demo-body" id="demoBody" hidden>
+    <p>Simulate the sensor</p>
+    <div class="demo-row">
+      <button type="button" data-demo="green">Green</button>
+      <button type="button" data-demo="yellow">Yellow</button>
+      <button type="button" data-demo="red">Red</button>
+      <button type="button" data-demo="auto">Auto</button>
+    </div>
+    <button type="button" data-demo="disconnect">Disconnect</button>
+  </div>
+</aside>
+
+<script src="exercise-art.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
