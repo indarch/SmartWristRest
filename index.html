@@ -70,6 +70,7 @@
           <g transform="translate(240 0) scale(-1 1)"><use href="#hand-open" width="240" height="280"/></g>
           <circle cx="120" cy="238" r="84" fill="url(#glowL)"/>
         </svg>
+        <p class="hand-status" id="statusL" hidden><i></i><span></span></p>
       </article>
       <article class="hand-panel" id="panelR" data-level="idle">
         <h3>Right Hand</h3>
@@ -78,14 +79,9 @@
           <use href="#hand-open" width="240" height="280"/>
           <circle cx="120" cy="238" r="84" fill="url(#glowR)"/>
         </svg>
+        <p class="hand-status" id="statusR" hidden><i></i><span></span></p>
       </article>
     </div>
-
-    <ul class="legend" id="legend" aria-label="Pressure legend">
-      <li data-lv="green"><i></i>Safe</li>
-      <li data-lv="yellow"><i></i>Getting Tired</li>
-      <li data-lv="red"><i></i>Tired</li>
-    </ul>
 
     <div class="connect-row" id="connectRow">
       <button class="btn primary wide" id="connectBtn" type="button">Connect to Wrist Rest</button>
